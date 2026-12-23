@@ -13,14 +13,38 @@ async function init(){
  parts.push(meta)
  }
  for(const [id,...box] of positions.slice(0,-1))add(id,'../images/'+id+'.png',box)
- const img=async src=>{let i=new Image;i.src=src;await i.decode();return i}
+ // Only decode readable responses. Redirects from HTML preview hosts may be cross-origin.
+ const roots=['https://raw.githubusercontent.com/gord992001/linen-spine-motion-studio/760b85c1e9d73ee87816cd7086f0a0da6cb4da09/langcore/','https://cdn.jsdelivr.net/gh/gord992001/linen-spine-motion-studio@760b85c1e9d73ee87816cd7086f0a0da6cb4da09/langcore/',location.href]
+ const urls=[]
+ function local(blob){
+   const url=URL.createObjectURL(blob)
+   urls.push(url)
+   return url
+ }
+ async function decode(url){
+   const image=new Image()
+   image.src=url
+   await image.decode()
+   return image
+ }
+ async function img(src){
+   if(src.startsWith('blob:'))return decode(src)
+   for(const root of roots){
+     try{
+       const response=await fetch(new URL(src,root),{mode:'cors',credentials:'omit',signal:AbortSignal.timeout(12000)})
+       if(!response.ok||response.type==='opaque')continue
+       return await decode(local(await response.blob()))
+     }catch(error){console.warn(src,error)}
+   }
+   throw Error('無法讀取素材 '+src)
+ }
  const [atlas,upper,fore,palm]=await Promise.all(['./faces.png','../wave/wave_upper.png','../wave/wave_forearm.png','../wave/wave_hand.png'].map(img))
- function pack(w,h,draw){
- const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'));return c.toDataURL()
+ async function pack(w,h,draw){
+ const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'));return new Promise((resolve,reject)=>c.toBlob(blob=>blob?resolve(local(blob)):reject(Error('貼圖轉換失敗')),'image/png'))
  }
  // Prepare alternate arm textures at the shoulder, elbow and wrist.
  for(let i=-8;i<=8;i++){
- const src=pack(340,460,g=>{
+ const src=await pack(340,460,g=>{
  g.translate(242,240);g.scale(1.06,1.06);g.drawImage(upper,-127,-37)
  g.translate(-106,123);g.rotate(i*.023);g.drawImage(fore,-46,-152)
  g.translate(-11,-133);g.rotate(i*.013);g.drawImage(palm,-51,-171)})
@@ -30,7 +54,7 @@ async function init(){
  add('face_base','../images/head.png',box,true,true)
  // Sample only the features from the generated sheet to keep Ren's original hair, neck and outline.
  for(const [id,cx,cy] of [['blink',951,300],['smile',323,927],['surprise',951,927]]){
- const src=pack(576,759,g=>{
+ const src=await pack(576,759,g=>{
  g.scale(3,3);g.translate(94,134);g.scale(.439,.439)
  g.drawImage(atlas,cx-145,cy-73,290,259,-145,-73,290,259)
  g.globalCompositeOperation='destination-in'
@@ -39,7 +63,8 @@ async function init(){
  add(id,src,box,false,true)
  }
  const manifest={modelName:'Ren',version:'3.0',canvasWidth:1152,canvasHeight:1536,headPivot,neckPivot:[.496,.163],eyeLCenter:[593/1152,134/1536],eyeRCenter:[536/1152,134/1536],mouthCenter:[569/1152,186/1536],faceTurn:{chinHeight:1.16},parts}
- const p=await createPlayer(canvas,{manifest,autoPlay:false,autoBreath:false,autoBlink:false,cursorFollow:false})
+ const p=await createPlayer(canvas,{manifest,loadImage:img,autoPlay:false,autoBreath:false,autoBlink:false,cursorFollow:false})
+ window.addEventListener('pagehide',event=>{if(!event.persisted)urls.forEach(url=>URL.revokeObjectURL(url))})
  msg.textContent=''
  let face=0,view=1,wave=-10,nod=-10,blink=-10,last=0,ax=0,ay=0,active='',arm='',zoom=1.85
  const now=()=>performance.now()/1000
